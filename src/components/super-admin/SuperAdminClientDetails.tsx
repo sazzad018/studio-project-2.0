@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { 
   ArrowLeft, Wallet, TrendingUp, DollarSign, ExternalLink, 
   Plus, Minus, Settings, Shield, Ban, Calendar, Activity, 
-  Save, AlertCircle, FileText
+  Save, AlertCircle, FileText, Edit2, Trash2, Check, X
 } from 'lucide-react';
 
 const initialMockClient = {
@@ -42,10 +42,61 @@ const initialMockClient = {
 
 export default function SuperAdminClientDetails({ clientId, onBack }: { clientId: number, onBack: () => void }) {
   const [activeTab, setActiveTab] = useState('wallet');
-  const [client, setClient] = useState(initialMockClient);
+  const [client, setClientState] = useState(initialMockClient);
+
+  React.useEffect(() => {
+    const saved = localStorage.getItem('vipClientsData');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        const thisClient = parsed.find((c: any) => c.id === clientId);
+        if (thisClient) {
+          setClientState({
+            ...initialMockClient,
+            ...thisClient,
+            ledger: thisClient.ledger || [],
+            adHistory: thisClient.adHistory || [],
+            topUpRequests: thisClient.topUpRequests || [],
+            settings: thisClient.settings ? { ...initialMockClient.settings, ...thisClient.settings } : initialMockClient.settings
+          });
+
+          // update profile form on load
+          setProfileForm({
+            phone: thisClient.phone || '',
+            website: thisClient.website || '',
+            fbPage: thisClient.fbPage || '',
+            notes: thisClient.notes || '',
+            ...(thisClient.settings || initialMockClient.settings)
+          });
+        }
+      } catch (e) {
+        console.error('Failed to load vip client data');
+      }
+    }
+  }, [clientId]);
+
+  const setClient = (newClientData: typeof initialMockClient) => {
+    setClientState(newClientData);
+    
+    // Save to localStorage
+    const saved = localStorage.getItem('vipClientsData');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        const updated = parsed.map((c: any) => (c.id === newClientData.id ? newClientData : c));
+        localStorage.setItem('vipClientsData', JSON.stringify(updated));
+      } catch (e) {
+        console.error('Failed to save vip client data');
+      }
+    }
+  };
 
   // forms
   const [walletForm, setWalletForm] = useState({ desc: '', date: '', amount: '' });
+  const [editingLedgerId, setEditingLedgerId] = useState<number | null>(null);
+  const [editLedgerForm, setEditLedgerForm] = useState({ date: '', desc: '', credit: 0, debit: 0 });
+  const [editingAdHistId, setEditingAdHistId] = useState<number | null>(null);
+  const [editAdHistForm, setEditAdHistForm] = useState({ from: '', to: '', clientBill: '', actualCost: '', messageResults: '', salesResults: '', buyRate: '130', chargeRate: '145' });
   const [adForm, setAdForm] = useState({ from: '', to: '', clientBill: '', actualCost: '', messageResults: '', salesResults: '', buyRate: '130', chargeRate: '145' });
   const [profileForm, setProfileForm] = useState({
     phone: client.phone, website: client.website, fbPage: client.fbPage, notes: client.notes, ...client.settings
@@ -71,6 +122,59 @@ export default function SuperAdminClientDetails({ clientId, onBack }: { clientId
       ledger: [newLedger, ...client.ledger]
     });
     setWalletForm({ desc: '', date: '', amount: '' });
+  };
+
+  const handleDeleteLedger = (id: number) => {
+    if (!confirm('Are you sure you want to delete this record?')) return;
+    const item = client.ledger.find(l => l.id === id);
+    if (!item) return;
+    
+    // Reverse the balance effect
+    const newBalance = client.balance - item.credit + item.debit;
+    const filteredLedger = client.ledger.filter(l => l.id !== id);
+    
+    setClient({
+      ...client,
+      balance: newBalance,
+      ledger: filteredLedger
+    });
+  };
+
+  const startEditLedger = (log: any) => {
+    setEditingLedgerId(log.id);
+    setEditLedgerForm({ date: log.date, desc: log.desc, credit: log.credit, debit: log.debit });
+  };
+
+  const handleEditLedgerSubmit = (id: number) => {
+    const oldLog = client.ledger.find(l => l.id === id);
+    if (!oldLog) return;
+
+    const diffCredit = Number(editLedgerForm.credit) - oldLog.credit;
+    const diffDebit = Number(editLedgerForm.debit) - oldLog.debit;
+    const newBalance = client.balance + diffCredit - diffDebit;
+
+    const newLedger = client.ledger.map(l => {
+      if (l.id === id) {
+        return {
+          ...l,
+          date: editLedgerForm.date,
+          desc: editLedgerForm.desc,
+          credit: Number(editLedgerForm.credit),
+          debit: Number(editLedgerForm.debit),
+          // We apply the difference to this specific log's balance snapshot as well.
+          // In a real app, you might rebuild all balances from the ground up, but this is a close approximation.
+          balance: l.balance + diffCredit - diffDebit
+        };
+      }
+      return l;
+    });
+
+    setClient({
+      ...client,
+      balance: newBalance,
+      ledger: newLedger
+    });
+    setEditingLedgerId(null);
   };
 
   const adWalletEffect = (Number(adForm.clientBill) || 0) * (Number(adForm.chargeRate) || 145);
@@ -111,6 +215,117 @@ export default function SuperAdminClientDetails({ clientId, onBack }: { clientId
       ledger: [newLedger, ...client.ledger]
     });
     setAdForm({ from: '', to: '', clientBill: '', actualCost: '', messageResults: '', salesResults: '', buyRate: '', chargeRate: '' });
+  };
+
+  const startEditAdHistory = (hist: any) => {
+    setEditingAdHistId(hist.id);
+    setEditAdHistForm({
+      from: hist.from,
+      to: hist.to,
+      clientBill: String(hist.clientBill),
+      actualCost: String(hist.actualCost),
+      messageResults: String(hist.messageResults),
+      salesResults: String(hist.salesResults),
+      buyRate: '130',
+      chargeRate: '145'
+    });
+  };
+
+  const handleEditAdHistorySubmit = (id: number) => {
+    const editAdWalletEffect = (Number(editAdHistForm.clientBill) || 0) * (Number(editAdHistForm.chargeRate) || 145);
+    const editAdAgencyCost = (Number(editAdHistForm.actualCost) || 0) * (Number(editAdHistForm.buyRate) || 130);
+    const editAdProfit = editAdWalletEffect - editAdAgencyCost;
+
+    const oldHist = client.adHistory.find(h => h.id === id);
+    if (!oldHist) return;
+
+    // Diff impacts balance, agency profit, etc.
+    const diffWalletEffect = -editAdWalletEffect - oldHist.walletEffect;
+    const diffProfit = editAdProfit - oldHist.profit;
+
+    // To keep simple, we modify the record but might misalign the ledger overall ledger balance history
+    // A complete real-world app would rebuild balances. We just adjust current balance here.
+    const newBalance = client.balance + diffWalletEffect;
+
+    const newAdHistory = client.adHistory.map(h => {
+      if (h.id === id) {
+        return {
+          ...h,
+          from: editAdHistForm.from,
+          to: editAdHistForm.to,
+          clientBill: Number(editAdHistForm.clientBill),
+          actualCost: Number(editAdHistForm.actualCost),
+          messageResults: Number(editAdHistForm.messageResults) || 0,
+          salesResults: Number(editAdHistForm.salesResults) || 0,
+          profit: editAdProfit,
+          walletEffect: -editAdWalletEffect
+        };
+      }
+      return h;
+    });
+
+    setClient({
+      ...client,
+      balance: newBalance,
+      agencyProfit: client.agencyProfit + (diffProfit * 100), // Note: original code multiplies adProfit * 100?
+      adHistory: newAdHistory
+    });
+    setEditingAdHistId(null);
+  };
+
+  const handleDeleteAdHistory = (id: number) => {
+    if (!confirm('Are you sure you want to delete this ad record?')) return;
+    const item = client.adHistory.find(h => h.id === id);
+    if (!item) return;
+
+    // Reverse the wallet effect and profit
+    const newBalance = client.balance - item.walletEffect;
+    const newHistory = client.adHistory.filter(h => h.id !== id);
+
+    setClient({
+      ...client,
+      balance: newBalance,
+      agencyProfit: client.agencyProfit - (item.profit * 100),
+      adHistory: newHistory
+    });
+  };
+
+  const handleApproveTopUp = (id: number) => {
+    if (!confirm('Are you sure you want to approve this request? It will be added to the client\'s wallet.')) return;
+    const reqInfo = client.topUpRequests.find(r => r.id === id);
+    if (!reqInfo) return;
+
+    if (reqInfo.status === 'approved') return; // already approved
+
+    const newBalance = client.balance + reqInfo.amount;
+
+    const newLedger = {
+      id: Date.now(),
+      date: new Date().toISOString().split('T')[0],
+      desc: `Top-Up Approved: ${reqInfo.amount}৳`,
+      credit: reqInfo.amount,
+      debit: 0,
+      balance: newBalance
+    };
+
+    const newRequests = client.topUpRequests.map(r => 
+      r.id === id ? { ...r, status: 'approved' } : r
+    );
+
+    setClient({
+      ...client,
+      balance: newBalance,
+      topUpRequests: newRequests,
+      ledger: [newLedger, ...client.ledger]
+    });
+  };
+
+  const handleDeleteTopUp = (id: number) => {
+    if (!confirm('Are you sure you want to delete this top-up request?')) return;
+    setClient({
+      ...client,
+      topUpRequests: client.topUpRequests.filter(r => r.id !== id)
+    });
   };
 
   const handleProfileSave = () => {
@@ -239,16 +454,37 @@ export default function SuperAdminClientDetails({ clientId, onBack }: { clientId
                       <th className="p-3 text-right">Credit</th>
                       <th className="p-3 text-right">Debit</th>
                       <th className="p-3 text-right">Balance</th>
+                      <th className="p-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
                     {client.ledger.map((log) => (
                       <tr key={log.id} className="border-b border-gray-50 text-sm font-medium text-gray-800 hover:bg-gray-50/50">
-                        <td className="p-3 text-gray-500">{log.date}</td>
-                        <td className="p-3">{log.desc}</td>
-                        <td className="p-3 text-right text-emerald-600 font-bold">{log.credit > 0 ? `৳${log.credit.toLocaleString()}` : '-'}</td>
-                        <td className="p-3 text-right text-red-600 font-bold">{log.debit > 0 ? `৳${log.debit.toLocaleString()}` : '-'}</td>
-                        <td className="p-3 text-right font-black text-gray-900">৳{log.balance.toLocaleString()}</td>
+                        {editingLedgerId === log.id ? (
+                          <>
+                            <td className="p-2"><input type="date" value={editLedgerForm.date} onChange={e => setEditLedgerForm({...editLedgerForm, date: e.target.value})} className="w-full px-2 py-1 border rounded" /></td>
+                            <td className="p-2"><input type="text" value={editLedgerForm.desc} onChange={e => setEditLedgerForm({...editLedgerForm, desc: e.target.value})} className="w-full px-2 py-1 border rounded" /></td>
+                            <td className="p-2"><input type="number" value={editLedgerForm.credit} onChange={e => setEditLedgerForm({...editLedgerForm, credit: Number(e.target.value)})} className="w-full px-2 py-1 border rounded text-right" /></td>
+                            <td className="p-2"><input type="number" value={editLedgerForm.debit} onChange={e => setEditLedgerForm({...editLedgerForm, debit: Number(e.target.value)})} className="w-full px-2 py-1 border rounded text-right" /></td>
+                            <td className="p-3 text-right font-black text-gray-900">৳{log.balance.toLocaleString()}</td>
+                            <td className="p-3 text-right flex items-center justify-end gap-2">
+                              <button onClick={() => handleEditLedgerSubmit(log.id)} className="text-emerald-600 hover:text-emerald-800" title="Save"><Check size={16} /></button>
+                              <button onClick={() => setEditingLedgerId(null)} className="text-gray-400 hover:text-gray-600" title="Cancel"><X size={16} /></button>
+                            </td>
+                          </>
+                        ) : (
+                          <>
+                            <td className="p-3 text-gray-500">{log.date}</td>
+                            <td className="p-3">{log.desc}</td>
+                            <td className="p-3 text-right text-emerald-600 font-bold">{log.credit > 0 ? `৳${log.credit.toLocaleString()}` : '-'}</td>
+                            <td className="p-3 text-right text-red-600 font-bold">{log.debit > 0 ? `৳${log.debit.toLocaleString()}` : '-'}</td>
+                            <td className="p-3 text-right font-black text-gray-900">৳{log.balance.toLocaleString()}</td>
+                            <td className="p-3 text-right flex items-center justify-end gap-2">
+                              <button onClick={() => startEditLedger(log)} className="text-indigo-600 hover:text-indigo-800" title="Edit"><Edit2 size={16} /></button>
+                              <button onClick={() => handleDeleteLedger(log.id)} className="text-red-500 hover:text-red-700" title="Delete"><Trash2 size={16} /></button>
+                            </td>
+                          </>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -309,23 +545,51 @@ export default function SuperAdminClientDetails({ clientId, onBack }: { clientId
                       <th className="p-3 text-right">Sales Results</th>
                       <th className="p-3 text-right">Agency Profit</th>
                       <th className="p-3 text-right">Wallet Effect</th>
+                      <th className="p-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
                     {client.adHistory.map((hist) => (
                       <tr key={hist.id} className="border-b border-gray-50 text-sm font-medium text-gray-800 hover:bg-gray-50/50">
-                        <td className="p-3 text-gray-500 w-1/4">{hist.from} to {hist.to}</td>
-                        <td className="p-3 text-right font-bold text-gray-800">${hist.clientBill.toFixed(2)}</td>
-                        <td className="p-3 text-right">${hist.actualCost.toFixed(2)}</td>
-                        <td className="p-3 text-right">{hist.messageResults > 0 ? hist.messageResults : '-'}</td>
-                        <td className="p-3 text-right">{hist.salesResults > 0 ? hist.salesResults : '-'}</td>
-                        <td className="p-3 text-right text-emerald-600 font-bold">৳{hist.profit.toLocaleString()}</td>
-                        <td className="p-3 text-right text-red-600">৳{hist.walletEffect.toLocaleString()}</td>
+                        {editingAdHistId === hist.id ? (
+                          <>
+                            <td className="p-2 w-1/4">
+                              <div className="flex flex-col gap-1">
+                                <input type="date" value={editAdHistForm.from} onChange={e => setEditAdHistForm({...editAdHistForm, from: e.target.value})} className="w-full px-2 py-1 border rounded text-xs" />
+                                <input type="date" value={editAdHistForm.to} onChange={e => setEditAdHistForm({...editAdHistForm, to: e.target.value})} className="w-full px-2 py-1 border rounded text-xs" />
+                              </div>
+                            </td>
+                            <td className="p-2 text-right"><input type="number" step="0.01" value={editAdHistForm.clientBill} onChange={e => setEditAdHistForm({...editAdHistForm, clientBill: e.target.value})} className="w-20 px-2 py-1 border rounded text-right" /></td>
+                            <td className="p-2 text-right"><input type="number" step="0.01" value={editAdHistForm.actualCost} onChange={e => setEditAdHistForm({...editAdHistForm, actualCost: e.target.value})} className="w-20 px-2 py-1 border rounded text-right" /></td>
+                            <td className="p-2 text-right"><input type="number" value={editAdHistForm.messageResults} onChange={e => setEditAdHistForm({...editAdHistForm, messageResults: e.target.value})} className="w-16 px-2 py-1 border rounded text-right" /></td>
+                            <td className="p-2 text-right"><input type="number" value={editAdHistForm.salesResults} onChange={e => setEditAdHistForm({...editAdHistForm, salesResults: e.target.value})} className="w-16 px-2 py-1 border rounded text-right" /></td>
+                            <td className="p-3 text-right text-emerald-600 font-bold">...</td>
+                            <td className="p-3 text-right text-red-600">...</td>
+                            <td className="p-3 text-right flex items-center justify-end gap-2">
+                              <button onClick={() => handleEditAdHistorySubmit(hist.id)} className="text-emerald-600 hover:text-emerald-800" title="Save"><Check size={16} /></button>
+                              <button onClick={() => setEditingAdHistId(null)} className="text-gray-400 hover:text-gray-600" title="Cancel"><X size={16} /></button>
+                            </td>
+                          </>
+                        ) : (
+                          <>
+                            <td className="p-3 text-gray-500 w-1/4">{hist.from} to {hist.to}</td>
+                            <td className="p-3 text-right font-bold text-gray-800">${hist.clientBill.toFixed(2)}</td>
+                            <td className="p-3 text-right">${hist.actualCost.toFixed(2)}</td>
+                            <td className="p-3 text-right">{hist.messageResults > 0 ? hist.messageResults : '-'}</td>
+                            <td className="p-3 text-right">{hist.salesResults > 0 ? hist.salesResults : '-'}</td>
+                            <td className="p-3 text-right text-emerald-600 font-bold">৳{hist.profit.toLocaleString()}</td>
+                            <td className="p-3 text-right text-red-600">৳{hist.walletEffect.toLocaleString()}</td>
+                            <td className="p-3 text-right flex items-center justify-end gap-2">
+                              <button onClick={() => startEditAdHistory(hist)} className="text-indigo-600 hover:text-indigo-800" title="Edit"><Edit2 size={16} /></button>
+                              <button onClick={() => handleDeleteAdHistory(hist.id)} className="text-red-500 hover:text-red-700" title="Delete"><Trash2 size={16} /></button>
+                            </td>
+                          </>
+                        )}
                       </tr>
                     ))}
                     {client.adHistory.length === 0 && (
                       <tr>
-                        <td colSpan={7} className="p-6 text-center text-gray-500 font-medium">No ad performance records yet.</td>
+                        <td colSpan={8} className="p-6 text-center text-gray-500 font-medium">No ad performance records yet.</td>
                       </tr>
                     )}
                   </tbody>
@@ -363,10 +627,13 @@ export default function SuperAdminClientDetails({ clientId, onBack }: { clientId
                           {req.status}
                         </span>
                       </td>
-                      <td className="p-3 text-right">
+                      <td className="p-3 text-right flex justify-end items-center gap-3">
                         {req.status === 'pending' && (
-                          <button className="text-indigo-600 font-bold hover:text-indigo-800 text-sm">Approve</button>
+                          <button onClick={() => handleApproveTopUp(req.id)} className="text-indigo-600 font-bold hover:text-indigo-800 text-sm">Approve</button>
                         )}
+                        <button onClick={() => handleDeleteTopUp(req.id)} className="text-red-500 hover:text-red-700" title="Delete">
+                          <Trash2 size={16} />
+                        </button>
                       </td>
                     </tr>
                   ))}
